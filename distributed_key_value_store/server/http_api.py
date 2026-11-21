@@ -266,6 +266,8 @@ def make_http_server(bind, port, raft_server, request_timeout=3.0):
             try:
                 parsed = json.loads(raw)
                 if isinstance(parsed, dict) and "value" in parsed:
+                    if parsed.keys() - {"value", "client_id", "seq"}:
+                        return self._reply(400, {"error": "invalid_put_body"})
                     value, cid, seq = parsed["value"], parsed.get("client_id"), parsed.get("seq")
                 elif content_type == "application/json":
                     return self._reply(400, {"error": "invalid_put_body"})

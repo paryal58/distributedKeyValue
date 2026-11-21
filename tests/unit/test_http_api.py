@@ -91,6 +91,20 @@ def test_put_rejects_invalid_json_or_client_metadata(http_api, body):
     assert status == 400
 
 
+@pytest.mark.parametrize(
+    "body",
+    ['{}', '{"value":"ok","extra":true}',
+     '{"value":"ok","client_id":"client-1","seq":1,"extra":true}'],
+)
+def test_put_rejects_json_envelopes_with_missing_or_unknown_fields(http_api, body):
+    raft, port = http_api
+    status, _ = request(port, "PUT", "/kv/key", body,
+                        {"Content-Type": "application/json"})
+
+    assert status == 400
+    assert raft.commands == []
+
+
 def test_rejects_invalid_key_encodings_and_oversized_keys(http_api):
     _, port = http_api
     assert request(port, "GET", "/kv/%GG")[0] == 400

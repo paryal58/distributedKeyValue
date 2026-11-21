@@ -21,6 +21,7 @@ class RaftServer:
         self.tick_interval = tick_interval
         self.cond = threading.Condition(threading.RLock())
         self.results: OrderedDict = OrderedDict()
+        self.pending_results: set[int] = set()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="raft-ticker", daemon=True)
         self._lifecycle_lock = threading.Lock()
@@ -66,8 +67,16 @@ class RaftServer:
 
     def _on_apply(self, index, entry, result):
         self.results[index] = (entry["term"], result)
+        self._trim_results()
+
+    def _trim_results(self):
         while len(self.results) > self.RESULT_CACHE:
-            self.results.popitem(last=False)
+            for cached_index in self.results:
+                if cached_index not in self.pending_results:
+                    del self.results[cached_index]
+                    break
+            else:
+                break
 
     # ---- inbound Raft RPCs ----------------------------------------------
     def deliver(self, msg: dict):
@@ -84,16 +93,24 @@ class RaftServer:
             if self.node.role != LEADER:
                 return "not_leader", self.node.leader_id
             index, term = self.node.propose(command, time.monotonic())
-            self._flush()
-            while True:
-                if self.node.log.term_at(index) != term:
-                    return "lost", None          # our entry was overwritten: definitely NOT applied
-                if self.node.last_applied >= index:
-                    return "ok", self.results.get(index, (term, {"ok": True}))[1]
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    return "timeout", None       # outcome unknown: may still commit
-                self.cond.wait(remaining)
+            self.pending_results.add(index)
+            try:
+                self._flush()
+                while True:
+                    if self.node.log.term_at(index) != term:
+                        return "lost", None      # our entry was overwritten: definitely NOT applied
+                    if self.node.last_applied >= index:
+                        result = self.results.get(index)
+                        if result is None:
+                            raise RuntimeError(f"applied write result {index} was not retained")
+                        return "ok", result[1]
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return "timeout", None   # outcome unknown: may still commit
+                    self.cond.wait(remaining)
+            finally:
+                self.pending_results.discard(index)
+                self._trim_results()
 
     def read(self, key: str, timeout: float):
         """Linearizable read via ReadIndex. Returns (status, (found, value))."""

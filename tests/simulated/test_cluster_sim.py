@@ -128,6 +128,32 @@ def test_read_index_only_confirms_with_a_majority():
     assert leader.read_ready(token) in ("wait", "lost")
 
 
+def test_deleting_a_key_replicates_and_survives_leader_change():
+    c = SimCluster(n=3, seed=8)
+    leader = elect(c)
+    write_and_commit(c, "delete-me", "value", seq=1)
+    result = c.propose({
+        "op": "delete",
+        "key": "delete-me",
+        "client_id": "c1",
+        "seq": 2,
+    })
+    assert result
+    _, idx, term = result
+    assert c.run_until(lambda: c.leader() and c.leader().last_applied >= idx, 3.0)
+
+    c.crash(leader.id)
+    assert c.run_until(lambda: c.leader() is not None and c.leader().id != leader.id, 5.0)
+    new_leader = c.leader()
+    assert c.run_until(
+        lambda: new_leader.last_applied >= new_leader.noop_index,
+        3.0,
+    )
+    c.restart(leader.id)
+    assert c.run_until(c.converged, 5.0)
+    assert all(node.sm.get("delete-me") == (False, None) for node in c.nodes.values())
+
+
 @pytest.mark.parametrize("seed", range(25))
 def test_fuzz_random_faults_preserve_safety(seed):
     """Random crashes, partitions, drops and writes; invariants are asserted every step."""

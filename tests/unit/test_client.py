@@ -88,3 +88,40 @@ def test_write_sequence_callback_runs_before_request():
 
     client.put("key", "value")
     assert observed == [(1, 1)]
+
+
+def test_delete_returns_existed_from_server_result():
+    client = Client({"n1": "127.0.0.1:5001"})
+    client._call = lambda method, path, body=None: {
+        "result": {"ok": True, "existed": True},
+    }
+
+    assert client.delete("key") is True
+
+    client._call = lambda method, path, body=None: {
+        "result": {"ok": True, "existed": False},
+    }
+    assert client.delete("missing") is False
+
+
+def test_stale_get_reads_selected_node_and_handles_missing_key():
+    client = Client({"n1": "127.0.0.1:5001", "n2": "127.0.0.2:5002"})
+    requests = []
+
+    def fake_http(node_id, method, path, body=None, timeout=None):
+        requests.append((node_id, method, path))
+        if path == "/kv/missing?stale=1":
+            return 200, {"found": False, "value": None}
+        return 200, {"found": True, "value": "local"}
+
+    client._http = fake_http
+
+    assert client.get("missing", stale=True, node="n2") is None
+    assert requests == [("n2", "GET", "/kv/missing?stale=1")]
+    assert client.get("present", stale=True, node="n1") == "local"
+    assert requests[-1] == ("n1", "GET", "/kv/present?stale=1")
+
+
+def test_initial_sequence_must_be_nonnegative():
+    with pytest.raises(ValueError, match="initial_seq"):
+        Client({"n1": "127.0.0.1:5001"}, initial_seq=-1)

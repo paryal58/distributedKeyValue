@@ -89,6 +89,37 @@ def test_state_machine_duplicate_delete_returns_original_result():
     assert sm.get("a") == (False, None)
 
 
+def test_state_machine_retry_put_after_delete_returns_cached_result():
+    sm = KVStateMachine()
+    sm.apply({"op": "put", "key": "a", "value": "old"})
+
+    command = {"op": "delete", "key": "a", "client_id": "c", "seq": 2}
+    assert sm.apply(command) == {"ok": True, "existed": True}
+    assert sm.apply(command) == {"ok": True, "existed": True}
+    assert sm.apply({"op": "delete", "key": "a", "client_id": "c", "seq": 1}) == {
+        "ok": True,
+        "stale": True,
+    }
+    assert sm.get("a") == (False, None)
+
+
+def test_state_machine_delete_missing_key_reports_existed_false():
+    sm = KVStateMachine()
+
+    assert sm.apply({"op": "delete", "key": "missing"}) == {
+        "ok": True,
+        "existed": False,
+    }
+    assert sm.get("missing") == (False, None)
+
+
+def test_log_slice_handles_zero_limit_and_past_end():
+    log = Log([e(1), e(2)])
+
+    assert log.slice(1, 0) == []
+    assert log.slice(4, 2) == []
+
+
 def test_state_machine_snapshot_is_detached_from_live_and_restored_state():
     sm = KVStateMachine()
     sm.apply({"op": "put", "key": "a", "value": {"items": [1]}})

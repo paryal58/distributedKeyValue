@@ -178,3 +178,62 @@ def test_server_close_waits_for_in_flight_request(http_api):
     assert not close_thread.is_alive()
     assert responses == [(200, {"ok": True, "result": {"ok": True},
                                 "leader": "n1", "term": 1})]
+
+
+def test_delete_returns_existed_and_rejects_invalid_metadata(http_api):
+    raft, port = http_api
+
+    status, data = request(
+        port,
+        "DELETE",
+        "/kv/key",
+        json.dumps({"client_id": "client-1", "seq": 1}),
+        {"Content-Type": "application/json"},
+    )
+    assert status == 200
+    assert raft.commands[-1] == {
+        "op": "delete",
+        "key": "key",
+        "client_id": "client-1",
+        "seq": 1,
+    }
+    assert data["result"] == {"ok": True}
+
+    status, data = request(
+        port,
+        "DELETE",
+        "/kv/key",
+        json.dumps({"client_id": "client-1", "seq": True}),
+        {"Content-Type": "application/json"},
+    )
+    assert status == 400
+    assert data["error"] == "invalid_client_metadata"
+
+
+def test_status_stale_read_and_unknown_route(http_api):
+    raft, port = http_api
+
+    status, data = request(port, "GET", "/status")
+    assert status == 200
+    assert data["id"] == "n1"
+
+    status, data = request(port, "GET", "/kv/key?stale=1")
+    assert status == 200
+    assert data == {
+        "ok": True,
+        "found": False,
+        "value": None,
+        "stale": True,
+        "node": "n1",
+    }
+
+    assert request(port, "GET", "/unknown")[0] == 404
+
+
+def test_debug_state_route_returns_local_state(http_api):
+    _, port = http_api
+
+    status, data = request(port, "GET", "/debug/state")
+
+    assert status == 200
+    assert data["data"] == {}

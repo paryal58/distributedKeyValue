@@ -1,5 +1,7 @@
 import random
 
+import pytest
+
 from distributed_key_value_store.raft.node import CANDIDATE, FOLLOWER, LEADER, RaftNode
 from distributed_key_value_store.raft.storage import MemoryStorage
 
@@ -27,6 +29,11 @@ def reply_of(node):
     out = node.drain()
     assert len(out) == 1
     return out[0]
+
+
+def test_snapshot_threshold_must_be_positive():
+    with pytest.raises(ValueError, match="snapshot_threshold must be positive"):
+        RaftNode("n1", ("n2",), MemoryStorage(), snapshot_threshold=0)
 
 
 def test_one_vote_per_term():

@@ -50,3 +50,15 @@ def test_write_result_survives_cache_eviction_while_waiting_for_commit():
     assert not writer.is_alive()
     assert responses == [("ok", expected)]
     assert len(server.results) == server.RESULT_CACHE
+
+
+def test_write_rejects_not_leader_immediately():
+    node = FakeNode()
+    node.role = "follower"
+    node.leader_id = "n2"
+    server = RaftServer(node, transport=None)
+
+    assert server.write({"op": "put", "key": "a", "value": 1}, timeout=1) == (
+        "not_leader",
+        "n2",
+    )

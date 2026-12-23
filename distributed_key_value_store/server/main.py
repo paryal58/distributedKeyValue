@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import os
 import signal
 import sys
 import threading
 
+from ..json_utils import load
 from ..raft.node import RaftNode
 from ..raft.storage import FileStorage
 from ..raft.state_machine import KVStateMachine
@@ -30,7 +30,7 @@ def main(argv=None):
     logging.basicConfig(level=args.log_level.upper(), stream=sys.stderr,
                         format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     with open(args.config) as f:
-        cfg = json.load(f)
+        cfg = load(f)
     nodes = cfg["nodes"]
     if args.id not in nodes:
         ap.error(f"{args.id!r} is not in {args.config}")

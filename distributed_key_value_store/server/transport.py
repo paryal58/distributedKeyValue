@@ -7,10 +7,11 @@ connection, so one dead or frozen peer can't slow down traffic to the others.
 from __future__ import annotations
 
 import http.client
-import json
 import queue
 import threading
 import time
+
+from ..json_utils import dumps
 
 MAX_AGE = 1.0  # drop queued messages older than this; stale heartbeats are worthless
 
@@ -64,7 +65,7 @@ class HttpTransport:
                 enqueued, msg = item
                 if time.monotonic() - enqueued > MAX_AGE:
                     continue
-                payload = json.dumps(msg)
+                payload = dumps(msg)
                 sent = False
                 for _attempt in range(2):
                     fresh = conn is None

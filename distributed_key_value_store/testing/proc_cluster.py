@@ -4,7 +4,6 @@ Used by the integration tests, scripts/chaos.py and scripts/bench_failover.py.
 """
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import signal
@@ -15,6 +14,7 @@ import tempfile
 import time
 
 from ..client.client import Client, summarize
+from ..json_utils import dumps
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -51,7 +51,7 @@ class ProcCluster:
         os.makedirs(os.path.join(self.workdir, "logs"), exist_ok=True)
         self.config_path = os.path.join(self.workdir, "cluster.json")
         with open(self.config_path, "w") as f:
-            json.dump(self.config, f)
+            f.write(dumps(self.config))
         self.procs: dict = {}
         self.paused: set = set()
 
@@ -146,7 +146,7 @@ class ProcCluster:
         while time.monotonic() < end:
             states = [client.debug_state(n) for n in nodes]
             if all(states):
-                sigs = {(json.dumps(s["data"], sort_keys=True), s["last_applied"]) for s in states}
+                sigs = {(dumps(s["data"], sort_keys=True), s["last_applied"]) for s in states}
                 if len(sigs) == 1:
                     return states[0]["data"]
             last = states

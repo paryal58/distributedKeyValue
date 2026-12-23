@@ -8,8 +8,9 @@ FileStorage layout (one directory per node):
 from __future__ import annotations
 
 import copy
-import json
 import os
+
+from ..json_utils import dumps, load, loads
 
 
 class MemoryStorage:
@@ -62,13 +63,13 @@ class FileStorage:
         term, voted_for = 0, None
         if os.path.exists(self.meta_path):
             with open(self.meta_path) as f:
-                meta = json.load(f)
+                meta = load(f)
             term, voted_for = meta["term"], meta["voted_for"]
 
         snapshot = None
         if os.path.exists(self.snapshot_path):
             with open(self.snapshot_path) as f:
-                snapshot = json.load(f)
+                snapshot = load(f)
         snapshot_index = snapshot["last_included_index"] if snapshot else 0
 
         entries = []
@@ -83,7 +84,7 @@ class FileStorage:
                 if not line:
                     continue
                 try:
-                    value = json.loads(line)
+                    value = loads(line)
                 except ValueError as exc:
                     if i == len(lines) - 1 and not has_final_newline:
                         rewrite_log = True
@@ -117,7 +118,7 @@ class FileStorage:
     def save_meta(self, term, voted_for):
         tmp = self.meta_path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({"term": term, "voted_for": voted_for}, f)
+            f.write(dumps({"term": term, "voted_for": voted_for}))
             f.flush()
             if self.fsync:
                 os.fsync(f.fileno())
@@ -127,7 +128,7 @@ class FileStorage:
     def append(self, entries):
         fh = self._handle()
         for e in entries:
-            fh.write(json.dumps(e, separators=(",", ":")).encode() + b"\n")
+            fh.write(dumps(e, separators=(",", ":")).encode() + b"\n")
         fh.flush()
         if self.fsync:
             os.fsync(fh.fileno())
@@ -141,9 +142,9 @@ class FileStorage:
         tmp = self.log_path + ".tmp"
         with open(tmp, "wb") as f:
             header = {"_base_index": self.log_base_index}
-            f.write(json.dumps(header, separators=(",", ":")).encode() + b"\n")
+            f.write(dumps(header, separators=(",", ":")).encode() + b"\n")
             for e in entries:
-                f.write(json.dumps(e, separators=(",", ":")).encode() + b"\n")
+                f.write(dumps(e, separators=(",", ":")).encode() + b"\n")
             f.flush()
             if self.fsync:
                 os.fsync(f.fileno())
@@ -153,7 +154,7 @@ class FileStorage:
     def save_snapshot(self, snapshot, entries):
         tmp = self.snapshot_path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump(snapshot, f, separators=(",", ":"))
+            f.write(dumps(snapshot, separators=(",", ":")))
             f.flush()
             if self.fsync:
                 os.fsync(f.fileno())
@@ -171,7 +172,7 @@ class FileStorage:
             self._log_fh = open(self.log_path, "ab")
             if os.fstat(self._log_fh.fileno()).st_size == 0:
                 header = {"_base_index": self.log_base_index}
-                self._log_fh.write(json.dumps(header, separators=(",", ":")).encode() + b"\n")
+                self._log_fh.write(dumps(header, separators=(",", ":")).encode() + b"\n")
         return self._log_fh
 
     def _fsync_dir(self):

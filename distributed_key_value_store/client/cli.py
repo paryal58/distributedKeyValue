@@ -14,12 +14,12 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import sys
 import tempfile
 import time
 
+from ..json_utils import dumps, load
 from .client import Client, ClusterUnavailable, summarize
 
 
@@ -45,11 +45,11 @@ def _cli_session(config_path):
     state_path = os.path.join(state_dir, f"{identity}.json")
     try:
         with open(state_path) as f:
-            saved = json.load(f)
+            saved = load(f)
         client_id, seq = saved["client_id"], saved["seq"]
         if not isinstance(client_id, str) or not isinstance(seq, int) or seq < 0:
             raise ValueError(f"invalid CLI session state in {state_path}")
-    except FileNotFoundError:
+    except (FileNotFoundError, KeyError, TypeError, ValueError):
         seq = 0
 
     def save_sequence(next_seq):
@@ -58,7 +58,7 @@ def _cli_session(config_path):
         try:
             with tempfile.NamedTemporaryFile("w", dir=state_dir, delete=False) as f:
                 temp_path = f.name
-                json.dump({"client_id": client_id, "seq": next_seq}, f)
+                f.write(dumps({"client_id": client_id, "seq": next_seq}))
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(temp_path, state_path)

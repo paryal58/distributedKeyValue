@@ -93,6 +93,31 @@ def test_put_rejects_invalid_json_or_client_metadata(http_api, body):
 
 @pytest.mark.parametrize(
     "body",
+    [
+        '{"value":NaN}',
+        '{"value":Infinity}',
+        '{"value":-Infinity}',
+        '{"value":1e400}',
+        '{"value":1,"value":2}',
+        '{"value":"\\ud800"}',
+    ],
+)
+def test_put_rejects_non_strict_json(http_api, body):
+    raft, port = http_api
+    status, data = request(
+        port,
+        "PUT",
+        "/kv/key",
+        body,
+        {"Content-Type": "application/json"},
+    )
+    assert status == 400
+    assert data["error"] == "invalid_json"
+    assert raft.commands == []
+
+
+@pytest.mark.parametrize(
+    "body",
     ['{}', '{"value":"ok","extra":true}',
      '{"value":"ok","client_id":"client-1","seq":1,"extra":true}'],
 )
@@ -130,6 +155,10 @@ def test_rejects_transfer_encoding_and_malformed_raft_messages(http_api):
     status, _ = request(port, "POST", "/raft", headers={"Transfer-Encoding": "chunked"})
     assert status == 400
     status, _ = request(port, "POST", "/raft", "{", {"Content-Type": "application/json"})
+    assert status == 400
+    status, _ = request(port, "POST", "/raft",
+                        '{"type":"AppendEntries","value":NaN}',
+                        {"Content-Type": "application/json"})
     assert status == 400
     assert raft.messages == []
 

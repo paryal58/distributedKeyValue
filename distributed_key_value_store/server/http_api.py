@@ -11,12 +11,13 @@ Errors: 421 {"error":"not_leader","leader":<id|null>}, 503 leadership_lost, 504 
 """
 from __future__ import annotations
 
-import json
 import re
 import socket
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlparse
+
+from ..json_utils import StrictJSONError, dumps, loads
 
 MAX_BODY_BYTES = 1024 * 1024
 MAX_RAFT_BODY_BYTES = 64 * 1024 * 1024
@@ -46,7 +47,7 @@ def make_http_server(bind, port, raft_server, request_timeout=3.0):
 
         # ---- plumbing ----
         def _reply(self, code, obj):
-            body = json.dumps(obj).encode()
+            body = dumps(obj).encode()
             self.send_response(code)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -237,8 +238,8 @@ def make_http_server(bind, port, raft_server, request_timeout=3.0):
             if urlparse(self.path).path != "/raft":
                 return self._reply(404, {"error": "not_found"})
             try:
-                msg = json.loads(body)
-            except (UnicodeDecodeError, ValueError):
+                msg = loads(body)
+            except (UnicodeDecodeError, ValueError, StrictJSONError):
                 return self._reply(400, {"error": "bad_message"})
             if not self._valid_raft_message(msg, raft_server.node):
                 return self._reply(400, {"error": "bad_message"})
@@ -264,14 +265,14 @@ def make_http_server(bind, port, raft_server, request_timeout=3.0):
             cid, seq = None, None
             content_type = self.headers.get_content_type()
             try:
-                parsed = json.loads(raw)
+                parsed = loads(raw)
                 if isinstance(parsed, dict) and "value" in parsed:
                     if parsed.keys() - {"value", "client_id", "seq"}:
                         return self._reply(400, {"error": "invalid_put_body"})
                     value, cid, seq = parsed["value"], parsed.get("client_id"), parsed.get("seq")
                 elif content_type == "application/json":
                     return self._reply(400, {"error": "invalid_put_body"})
-            except (UnicodeDecodeError, ValueError):
+            except (UnicodeDecodeError, ValueError, StrictJSONError):
                 if content_type == "application/json":
                     return self._reply(400, {"error": "invalid_json"})
             if not self._valid_client_metadata(cid, seq):
@@ -290,8 +291,8 @@ def make_http_server(bind, port, raft_server, request_timeout=3.0):
                 return
             cid, seq = None, None
             try:
-                parsed = json.loads(raw) if raw else {}
-            except (UnicodeDecodeError, ValueError):
+                parsed = loads(raw) if raw else {}
+            except (UnicodeDecodeError, ValueError, StrictJSONError):
                 if self.headers.get_content_type() == "application/json":
                     return self._reply(400, {"error": "invalid_json"})
                 parsed = {}

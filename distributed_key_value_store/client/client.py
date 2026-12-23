@@ -8,13 +8,14 @@ sequence order. If multiple Client instances share a client_id, callers must coo
 from __future__ import annotations
 
 import http.client
-import json
 import threading
 import time
 import uuid
 from functools import wraps
 from typing import Callable, Optional
 from urllib.parse import quote
+
+from ..json_utils import dumps, loads
 
 
 def _serialized(method):
@@ -52,7 +53,7 @@ class Client:
     @classmethod
     def from_config(cls, path: str, **kw):
         with open(path) as f:
-            cfg = json.load(f)
+            cfg = loads(f.read())
         # clients always reach nodes via localhost: container hostnames aren't resolvable from the host
         host_of = lambda v: "127.0.0.1" if v["host"].startswith("node") else v["host"]
         return cls({k: f"{host_of(v)}:{v['port']}" for k, v in cfg["nodes"].items()}, **kw)
@@ -62,11 +63,11 @@ class Client:
         host, port = self.nodes[node_id].rsplit(":", 1)
         conn = http.client.HTTPConnection(host, int(port), timeout=timeout or self.http_timeout)
         try:
-            payload = json.dumps(body) if body is not None else None
+            payload = dumps(body) if body is not None else None
             headers = {"Content-Type": "application/json"} if payload else {}
             conn.request(method, path, body=payload, headers=headers)
             resp = conn.getresponse()
-            return resp.status, json.loads(resp.read() or b"{}")
+            return resp.status, loads(resp.read() or b"{}")
         finally:
             conn.close()
 

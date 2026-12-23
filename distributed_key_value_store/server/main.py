@@ -8,7 +8,7 @@ import signal
 import sys
 import threading
 
-from ..json_utils import load
+from ..config import load_cluster_config
 from ..raft.node import RaftNode
 from ..raft.storage import FileStorage
 from ..raft.state_machine import KVStateMachine
@@ -29,8 +29,10 @@ def main(argv=None):
 
     logging.basicConfig(level=args.log_level.upper(), stream=sys.stderr,
                         format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
-    with open(args.config) as f:
-        cfg = load(f)
+    try:
+        cfg = load_cluster_config(args.config)
+    except (OSError, ValueError) as exc:
+        ap.error(f"invalid cluster config {args.config!r}: {exc}")
     nodes = cfg["nodes"]
     if args.id not in nodes:
         ap.error(f"{args.id!r} is not in {args.config}")

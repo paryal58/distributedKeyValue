@@ -71,6 +71,14 @@ records for up to 10,000 client sessions; when full, it rejects new sessions rat
 records that may be needed to safely retry a write. Both limits can be changed in the config with
 `snapshot_threshold` and `max_client_sessions`.
 
+At startup, the node validates the cluster config before opening its data directory or listening
+for requests. `nodes` must be a non-empty map of node IDs to unique host/port endpoints; ports
+must be between 1 and 65,535. Optional timing settings are `election_timeout_min`,
+`election_timeout_max`, `heartbeat_interval`, and `request_timeout`: all must be finite and
+positive, the minimum election timeout must be lower than the maximum, and the heartbeat interval
+must be lower than the minimum election timeout. Snapshot and client-session limits must be
+positive integers. Unknown config fields are rejected to catch spelling mistakes.
+
 This project has no authentication or encrypted transport. Run it only on a trusted network.
 Membership is fixed after startup; safely adding or removing nodes is not supported.
 

@@ -46,13 +46,26 @@ def _cli_session(config_path):
     try:
         with open(state_path) as f:
             saved = load(f)
-        client_id, seq = saved["client_id"], saved["seq"]
-        if not isinstance(client_id, str) or not isinstance(seq, int) or seq < 0:
+        if not isinstance(saved, dict):
             raise ValueError(f"invalid CLI session state in {state_path}")
-    except (FileNotFoundError, KeyError, TypeError, ValueError):
+        saved_client_id = saved["client_id"]
+        saved_seq = saved["seq"]
+        if (not isinstance(saved_client_id, str)
+                or not 0 < len(saved_client_id) <= 128
+                or not isinstance(saved_seq, int)
+                or isinstance(saved_seq, bool)
+                or saved_seq < 0):
+            raise ValueError(f"invalid CLI session state in {state_path}")
+        client_id, seq = saved_client_id, saved_seq
+    except (FileNotFoundError, OSError, KeyError, TypeError, ValueError):
         seq = 0
+        client_id = f"cli-{identity}"
 
     def save_sequence(next_seq):
+        if (not isinstance(next_seq, int)
+                or isinstance(next_seq, bool)
+                or next_seq < 0):
+            raise ValueError("next_seq must be a non-negative integer")
         os.makedirs(state_dir, mode=0o700, exist_ok=True)
         temp_path = None
         try:

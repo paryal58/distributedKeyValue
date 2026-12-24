@@ -173,6 +173,7 @@ def test_file_storage_roundtrip_and_truncation(tmp_path):
     s2 = FileStorage(str(tmp_path), fsync=False)
     s2.load()
     s2.rewrite(entries[:1])
+    s2.save_meta(5, None)
     s2.append([e(5)])
     s2.close()
     assert [x["term"] for x in FileStorage(str(tmp_path), fsync=False).load()[2]] == [1, 5]
@@ -181,12 +182,14 @@ def test_file_storage_roundtrip_and_truncation(tmp_path):
 def test_file_storage_tolerates_torn_last_line(tmp_path):
     s = FileStorage(str(tmp_path), fsync=False)
     s.load()
+    s.save_meta(2, None)
     s.append([e(1), e(2)])
     s.close()
     with open(tmp_path / "log.jsonl", "ab") as f:
         f.write(b'{"term":3,"comm')  # crash mid-write
     recovered = FileStorage(str(tmp_path), fsync=False)
     assert [x["term"] for x in recovered.load()[2]] == [1, 2]
+    recovered.save_meta(3, None)
     recovered.append([e(3)])
     recovered.close()
     assert [x["term"] for x in FileStorage(str(tmp_path), fsync=False).load()[2]] == [1, 2, 3]
@@ -195,6 +198,7 @@ def test_file_storage_tolerates_torn_last_line(tmp_path):
 def test_file_storage_rejects_complete_malformed_final_line_without_rewriting(tmp_path):
     storage = FileStorage(str(tmp_path), fsync=False)
     storage.load()
+    storage.save_meta(1, None)
     storage.append([e(1)])
     storage.close()
 
@@ -232,6 +236,7 @@ def test_file_storage_rejects_malformed_record_in_middle_without_rewriting(tmp_p
 def test_file_storage_rewrites_valid_unterminated_record_before_future_appends(tmp_path):
     storage = FileStorage(str(tmp_path), fsync=False)
     storage.load()
+    storage.save_meta(3, None)
     storage.append([e(1)])
     storage.close()
 
@@ -248,6 +253,7 @@ def test_file_storage_rewrites_valid_unterminated_record_before_future_appends(t
 def test_file_storage_rejects_snapshot_ahead_of_log_without_rewriting(tmp_path):
     storage = FileStorage(str(tmp_path), fsync=False)
     storage.load()
+    storage.save_meta(1, None)
     storage.append([e(1)])
     storage.close()
 
@@ -271,6 +277,7 @@ def test_file_storage_rejects_snapshot_ahead_of_log_without_rewriting(tmp_path):
 def test_file_storage_snapshot_compaction_and_restart(tmp_path):
     storage = FileStorage(str(tmp_path), fsync=False)
     storage.load()
+    storage.save_meta(2, None)
     entries = [e(1), e(1), e(2), e(2)]
     storage.append(entries)
     snapshot = {"last_included_index": 2, "last_included_term": 1,
@@ -279,7 +286,7 @@ def test_file_storage_snapshot_compaction_and_restart(tmp_path):
     storage.close()
 
     restored = FileStorage(str(tmp_path), fsync=False)
-    assert restored.load() == (0, None, entries[2:])
+    assert restored.load() == (2, None, entries[2:])
     assert restored.load_snapshot() == snapshot
     assert restored.log_base_index == 2
     restored.close()
@@ -288,6 +295,7 @@ def test_file_storage_snapshot_compaction_and_restart(tmp_path):
 def test_file_storage_recovers_if_crash_happens_between_snapshot_and_log_rewrite(tmp_path):
     storage = FileStorage(str(tmp_path), fsync=False)
     storage.load()
+    storage.save_meta(2, None)
     entries = [e(1), e(1), e(2)]
     storage.append(entries)
     storage.close()
@@ -299,3 +307,137 @@ def test_file_storage_recovers_if_crash_happens_between_snapshot_and_log_rewrite
     assert recovered.load()[2] == entries[2:]
     assert recovered.log_base_index == 2
     recovered.close()
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        [],
+        {"term": True, "voted_for": None},
+        {"term": 2},
+        {"term": 2, "voted_for": ""},
+        {"term": 0, "voted_for": "n1"},
+        {"term": 2, "voted_for": None, "extra": 1},
+    ],
+)
+def test_file_storage_rejects_malformed_metadata_without_rewriting(tmp_path, metadata):
+    path = tmp_path / "meta.json"
+    original = json.dumps(metadata)
+    path.write_text(original)
+
+    with pytest.raises(ValueError, match="invalid metadata"):
+        FileStorage(str(tmp_path), fsync=False).load()
+
+    assert path.read_text() == original
+
+
+@pytest.mark.parametrize(
+    "snapshot",
+    [
+        [],
+        {"last_included_index": True, "last_included_term": 1,
+         "state": {"data": {}, "sessions": {}}},
+        {"last_included_index": 1, "last_included_term": 1,
+         "state": {"data": [], "sessions": {}}},
+        {"last_included_index": 1, "last_included_term": 1,
+         "state": {"data": {"": "value"}, "sessions": {}}},
+        {"last_included_index": 1, "last_included_term": 1,
+         "state": {"data": {}, "sessions": {"c1": [True, {"ok": True}]}}},
+        {"last_included_index": 1, "last_included_term": 1,
+         "state": {"data": {}, "sessions": {"c1": [1, {"ok": False}]}}},
+    ],
+)
+def test_file_storage_rejects_malformed_snapshot_without_rewriting(tmp_path, snapshot):
+    path = tmp_path / "snapshot.json"
+    original = json.dumps(snapshot)
+    path.write_text(original)
+
+    with pytest.raises(ValueError, match="invalid snapshot"):
+        FileStorage(str(tmp_path), fsync=False).load()
+
+    assert path.read_text() == original
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        [],
+        {"term": True, "command": {"op": "noop"}},
+        {"term": 1, "command": {"op": "put", "key": "a"}},
+        {"term": 1, "command": {"op": "delete", "key": "a", "seq": 1}},
+        {"term": 1, "command": {"op": "unknown"}},
+    ],
+)
+def test_file_storage_rejects_malformed_log_records_without_rewriting(tmp_path, entry):
+    storage = FileStorage(str(tmp_path), fsync=False)
+    storage.save_meta(1, None)
+    path = tmp_path / "log.jsonl"
+    original = (
+        b'{"_base_index":0}\n'
+        + json.dumps(entry, separators=(",", ":")).encode()
+        + b"\n"
+    )
+    path.write_bytes(original)
+
+    with pytest.raises(ValueError, match="invalid log entry"):
+        FileStorage(str(tmp_path), fsync=False).load()
+
+    assert path.read_bytes() == original
+
+
+def test_file_storage_rejects_strict_json_error_in_unterminated_log_record(tmp_path):
+    storage = FileStorage(str(tmp_path), fsync=False)
+    storage.save_meta(1, None)
+    path = tmp_path / "log.jsonl"
+    original = b'{"_base_index":0}\n{"term":1,"command":{"op":"put","key":"a","value":NaN}}'
+    path.write_bytes(original)
+
+    with pytest.raises(ValueError, match="invalid strict JSON in log record"):
+        FileStorage(str(tmp_path), fsync=False).load()
+
+    assert path.read_bytes() == original
+
+
+def test_file_storage_checks_snapshot_and_log_boundary_term(tmp_path):
+    storage = FileStorage(str(tmp_path), fsync=False)
+    storage.load()
+    storage.save_meta(2, None)
+    entries = [e(1), e(2)]
+    storage.append(entries)
+    storage.close()
+    snapshot_path = tmp_path / "snapshot.json"
+    snapshot_path.write_text(json.dumps({
+        "last_included_index": 1,
+        "last_included_term": 2,
+        "state": {"data": {}, "sessions": {}},
+    }))
+    log_path = tmp_path / "log.jsonl"
+    log_before = log_path.read_bytes()
+
+    with pytest.raises(ValueError, match="snapshot term does not match"):
+        FileStorage(str(tmp_path), fsync=False).load()
+
+    assert log_path.read_bytes() == log_before
+
+
+@pytest.mark.parametrize(
+    ("current_term", "entry_terms", "error"),
+    [
+        (1, [2], "newer than persisted current term"),
+        (2, [2, 1], "log terms decrease at index 2"),
+    ],
+)
+def test_file_storage_rejects_inconsistent_log_terms(
+        tmp_path, current_term, entry_terms, error):
+    storage = FileStorage(str(tmp_path), fsync=False)
+    storage.load()
+    storage.save_meta(current_term, None)
+    storage.append([e(term) for term in entry_terms])
+    storage.close()
+    path = tmp_path / "log.jsonl"
+    original = path.read_bytes()
+
+    with pytest.raises(ValueError, match=error):
+        FileStorage(str(tmp_path), fsync=False).load()
+
+    assert path.read_bytes() == original

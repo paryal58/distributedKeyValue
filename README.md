@@ -9,12 +9,12 @@ This is not a production-hardened database.
 Requires Python 3.9+. From the project directory:
 
 ```bash
-pip install -e ".[dev]"
-scripts/start_cluster.sh 3
-distributed-key-value-store put name Mbappe
-distributed-key-value-store get name
-distributed-key-value-store delete name
-distributed-key-value-store status
+python3 -m pip install -e ".[dev]"                 # Install the package and test tools
+scripts/start_cluster.sh 3                         # Start three local nodes
+python3 -m distributed_key_value_store put name Mbappe  # Store the text "Mbappe"
+python3 -m distributed_key_value_store get name    # Read the value
+python3 -m distributed_key_value_store delete name  # Delete the key
+python3 -m distributed_key_value_store status      # Check node health and leader
 ```
 
 Wait for `status` to show a leader before sending requests. Use `status --watch` to monitor
@@ -27,11 +27,17 @@ envelope below when you need numbers, booleans, or objects. To try five nodes, r
 `--config <path>` before the command, for example:
 
 ```bash
-distributed-key-value-store --config config/local-5.json status
+python3 -m distributed_key_value_store --config config/local-5.json status  # Query that cluster
 ```
 
 Use `--timeout <seconds>` before the command to wait longer for the cluster, such as during an
-election. A missing key prints `(not found)` and exits with status 1.
+election. A missing key prints `(not found)` and exits with status 1. If you prefer the shorter
+`distributed-key-value-store` command, add Python's user script directory to your `PATH`:
+
+```bash
+echo 'export PATH="$(python3 -m site --user-base)/bin:$PATH"' >> ~/.zprofile  # Add Python user scripts to PATH
+source ~/.zprofile  # Apply the PATH change in this terminal
+```
 
 ## Use the Python client
 
@@ -60,11 +66,15 @@ request sent to a follower returns HTTP 421 with the leader ID. Examples below a
 the leader:
 
 ```bash
+# Check this node's status and leader
 curl -i localhost:5001/status
+# Store a JSON object
 curl -i -X PUT localhost:5001/kv/profile \
   -H 'Content-Type: application/json' \
   --data '{"value":{"name":"Mbappe","goals":3}}'
+# Read the key
 curl -i localhost:5001/kv/profile
+# Delete the key
 curl -i -X DELETE localhost:5001/kv/profile
 ```
 
@@ -90,6 +100,17 @@ while an incomplete final log record is discarded.
 
 There is no authentication or encrypted transport. Use only on a trusted network.
 
+## Stop the cluster
+
+```bash
+scripts/stop_cluster.sh        # Stop local nodes; keep data for the next run
+scripts/stop_cluster.sh --clean  # Stop nodes and permanently delete their local data
+docker compose down            # Stop Docker nodes; keep data under data/docker/
+docker compose --profile five down  # Stop a five-node Docker cluster; keep its data
+```
+
+Use `--clean` only when you are sure you no longer need the local cluster's saved state.
+
 ## If something goes wrong
 
 - **No leader / `NO QUORUM`:** check that a majority of configured nodes are running, then retry
@@ -104,11 +125,11 @@ There is no authentication or encrypted transport. Use only on a trusted network
 ## Docker and tests
 
 ```bash
-docker compose up --build
-CLUSTER=5 docker compose --profile five up --build
-make test-fast
-make test
-make chaos
+docker compose up --build                    # Build and start the three-node Docker cluster
+CLUSTER=5 docker compose --profile five up --build  # Build and start five nodes
+make test-fast                               # Run unit and simulated-network tests
+make test                                    # Also run process integration tests
+make chaos                                   # Run longer fault-injection checks
 ```
 
 Docker data is stored under `data/docker/`. `make test` includes real local node processes;

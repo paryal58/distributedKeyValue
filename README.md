@@ -1,94 +1,115 @@
 # Distributed Key-Value Store
 
-A small, fault-tolerant service for storing values by name: save `"Mbappe"` under `"name"` and
-retrieve it later. It demonstrates how servers can keep data consistent through failures.
+A small Raft-based key-value store for learning and demos. Run a cluster, write and read values
+through the CLI, Python client, or HTTP API, and try node failures to see recovery in action.
+This is not a production-hardened database.
 
-## How it works
-Run three or five nodes as a cluster. One node coordinates updates; the others keep copies. An
-update is confirmed only after most nodes have saved it, so a single node failure need not lose
-confirmed data. If the coordinator stops, the remaining nodes choose another.
+## Get started
 
-It uses Raft to agree on updates and snapshots to speed recovery. This is a learning/demo-scale
-implementation, not a managed database or production-hardened service.
-
-## What you can do
-- Add, read, and remove values through a command-line tool, Python client, or HTTP API.
-- Get consistent reads, or explicitly request a faster local read that may be out of date.
-- See which node is coordinating the cluster and whether nodes are reachable.
-- Stop and restart nodes to explore failover and recovery.
-
-## Quick start
 Requires Python 3.9+. From the project directory:
 
 ```bash
-pip install -e .
+pip install -e ".[dev]"
 scripts/start_cluster.sh 3
 distributed-key-value-store put name Mbappe
 distributed-key-value-store get name
+distributed-key-value-store delete name
 distributed-key-value-store status
 ```
 
-Try `scripts/start_cluster.sh 5` for a five-node cluster. Stop it with `scripts/stop_cluster.sh`.
-Use `scripts/kill_node.sh node2 pause` to simulate a stalled node; use `resume` to restore it.
-The older `conclave` command and `CONCLAVE_CONFIG` setting remain available.
+Wait for `status` to show a leader before sending requests. Use `status --watch` to monitor
+elections and node availability. Stop the cluster with `scripts/stop_cluster.sh`; node data is kept
+so it can recover when restarted.
 
-## Use the HTTP API
-Each node accepts requests. If you contact a non-coordinator, it points clients toward the current
-coordinator. The `stale=1` option intentionally reads only that node's local copy.
-Client request bodies are limited to 1 MiB, Raft peer messages to 64 MiB, and keys to 1,024
-characters. Oversized bodies are rejected with HTTP 413.
+The CLI also supports `leader`. `put` stores its value as text; use the Python client or HTTP JSON
+envelope below when you need numbers, booleans, or objects. To try five nodes, run
+`scripts/start_cluster.sh 5`; the CLI uses that config automatically. For a different config, pass
+`--config <path>` before the command, for example:
 
 ```bash
-curl -X PUT localhost:5001/kv/name -d 'Mbappe'
-curl localhost:5001/kv/name
-curl 'localhost:5001/kv/name?stale=1'
-curl -X DELETE localhost:5001/kv/name
-curl localhost:5001/status
+distributed-key-value-store --config config/local-5.json status
 ```
 
-The Python client handles finding the coordinator and retrying requests:
+Use `--timeout <seconds>` before the command to wait longer for the cluster, such as during an
+election. A missing key prints `(not found)` and exits with status 1.
+
+## Use the Python client
+
+The client discovers the current leader and retries through node changes:
 
 ```python
 from distributed_key_value_store.client import Client
 
-nodes = {f"node{i}": f"127.0.0.1:{5000 + i}" for i in range(1, 4)}
-client = Client(nodes)
-client.put("name", "Mbappe")
-print(client.get("name"))
+client = Client.from_config("config/local-3.json")
+client.put("profile", {"name": "Mbappe", "goals": 3})
+
+profile = client.get("profile")
+print(profile)  # {"name": "Mbappe", "goals": 3}
+deleted = client.delete("profile")  # True if it existed
 ```
 
-Calls made through one `Client` instance are serialized, including writes, so their sequence
-numbers are sent in order. If multiple client instances use the same `client_id`, the caller
-must coordinate requests between them.
+`get()` returns `None` for a missing key or a stored JSON `null`; use the HTTP response's `found`
+field if you need to tell those apart. The client follows leader changes; if it cannot reach a
+working cluster before its timeout, it raises `ClusterUnavailable`.
 
-## Configuration and reliability
-Cluster members are listed in `config/local-3.json`. All nodes in a cluster should use the same
-configuration. Three nodes can continue with one unavailable; five can continue with two. In
-either case, a majority must be available to confirm updates and consistent reads.
+## Use the HTTP API
 
-Snapshots are created every 1,000 applied operations by default. The store retains deduplication
-records for up to 10,000 client sessions; when full, it rejects new sessions rather than forgetting
-records that may be needed to safely retry a write. Both limits can be changed in the config with
-`snapshot_threshold` and `max_client_sessions`.
+Use the current leader's port for direct HTTP requests; check `/status` to find it. The Python
+client handles leader discovery for you. `/status` reports the node's role and known leader. A
+request sent to a follower returns HTTP 421 with the leader ID. Examples below assume node 1 is
+the leader:
 
-At startup, the node validates the cluster config before opening its data directory or listening
-for requests. `nodes` must be a non-empty map of node IDs to unique host/port endpoints; ports
-must be between 1 and 65,535. Optional timing settings are `election_timeout_min`,
-`election_timeout_max`, `heartbeat_interval`, and `request_timeout`: all must be finite and
-positive, the minimum election timeout must be lower than the maximum, and the heartbeat interval
-must be lower than the minimum election timeout. Snapshot and client-session limits must be
-positive integers. Unknown config fields are rejected to catch spelling mistakes.
-
-This project has no authentication or encrypted transport. Run it only on a trusted network.
-Membership is fixed after startup; safely adding or removing nodes is not supported.
-
-## Tests and Docker
 ```bash
-make test-fast  # focused logic and simulated-network tests
-make test       # also tests real local server processes
-make chaos      # restarts and interrupts nodes while sending updates
-docker compose up --build
+curl -i localhost:5001/status
+curl -i -X PUT localhost:5001/kv/profile \
+  -H 'Content-Type: application/json' \
+  --data '{"value":{"name":"Mbappe","goals":3}}'
+curl -i localhost:5001/kv/profile
+curl -i -X DELETE localhost:5001/kv/profile
 ```
 
-Docker starts three nodes; use `CLUSTER=5 docker compose --profile five up --build` for five.
-Node data is stored under `data/docker/`.
+GET returns JSON with `found` and `value` fields. Add `?stale=1` to read that node's local copy,
+which may be out of date. Request bodies are limited to 1 MiB, Raft peer messages to 64 MiB, and
+keys to 1,024 characters.
+
+## Configure and operate
+
+Cluster settings and node addresses are in `config/local-3.json` and `config/local-5.json`. Every
+node in a cluster must use the same config. Generate a local config with
+`python scripts/gen_config.py --nodes 5 --mode local`. Config is validated when a node starts.
+
+A majority of nodes must be available to accept writes and serve consistent reads: three nodes
+tolerate one failure; five tolerate two. Data is persisted under `data/`. Snapshots are made every
+1,000 applied operations by default; up to 10,000 client sessions are retained for safe retries.
+These limits can be changed with `snapshot_threshold` and `max_client_sessions`.
+
+To experiment with failures, `scripts/kill_node.sh node2 pause` freezes a node;
+`scripts/kill_node.sh node2 resume` restores it. Membership is fixed after startup; adding or
+removing nodes is not supported. Persisted state is checked on restart; invalid files stop startup,
+while an incomplete final log record is discarded.
+
+There is no authentication or encrypted transport. Use only on a trusted network.
+
+## If something goes wrong
+
+- **No leader / `NO QUORUM`:** check that a majority of configured nodes are running, then retry
+  after election. `status --watch` shows when a leader appears.
+- **A node does not start:** inspect `data/logs/node1.log` (use that node's ID) for config or
+  persisted-data errors.
+- **Cluster already running:** stop it with `scripts/stop_cluster.sh` before starting another
+  local cluster.
+- **Need a clean demo cluster:** stop the nodes, then run `scripts/stop_cluster.sh --clean` to
+  remove local node data as well as stop them. This permanently deletes the saved cluster state.
+
+## Docker and tests
+
+```bash
+docker compose up --build
+CLUSTER=5 docker compose --profile five up --build
+make test-fast
+make test
+make chaos
+```
+
+Docker data is stored under `data/docker/`. `make test` includes real local node processes;
+`make chaos` runs a longer fault-injection test.
